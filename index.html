@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Boton CABA — слои</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+  html,body,#map{height:100%;margin:0;background:#111;color:#eee;font-family:system-ui,sans-serif}
+  .panel{position:absolute;top:10px;right:10px;z-index:1000;background:rgba(20,20,20,.9);
+         padding:10px;border-radius:10px;font-size:13px;max-width:220px}
+  .panel label{display:block;margin:4px 0;cursor:pointer}
+  .popup{font-size:13px;line-height:1.35}
+  .tag{display:inline-block;padding:1px 6px;border-radius:6px;font-size:11px;margin-right:4px}
+  .big{background:#5a4a1f}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="panel">
+  <b>Слои</b>
+  <label><input type="checkbox" id="l-big" checked> Крупные проекты</label>
+  <label><input type="checkbox" id="l-risk" checked> Риск по коммунам</label>
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+const LAYERS = {
+  bigProjects: [
+    { id:"ramblas", name:"Ramblas del Plata (IRSA)", lat:-34.6211, lng:-58.3461,
+      area:715713.93, dev:"IRSA", status:"Слушание 22.06.2026",
+      note:"~70 га, Costanera Sur. Точный SMP не найден — область приблизительная.",
+      src:"Audiencia Pública GCBA" },
+    { id:"centimetro", name:"Vivienda Colectiva (Centímetro S.A.)", lat:-34.6037, lng:-58.3816,
+      area:21902.98, dev:"Centímetro S.A.", status:"Слушание 29.07.2026",
+      note:"14 этажей. Адрес: Calle Sin Nombre Oficial 1037.",
+      src:"Audiencia Pública GCBA" }
+  ],
+  risk: [
+    { comuna:8, saidi:6.80, note:"Villa Soldati / Riachuelo / Lugano" },
+    { comuna:5, saidi:6.45, note:"Almagro / Boedo" },
+    { comuna:7, saidi:6.10, note:"Flores / Parque Chacabuco" }
+  ]
+};
+
+const map = L.map('map').setView([-34.61,-58.38], 12);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+  {attribution:'©️ OpenStreetMap'}).addTo(map);
+
+const groups = {
+  big: L.layerGroup().addTo(map),
+  risk: L.layerGroup().addTo(map)
+};
+
+function popupBig(p){
+  const tag = p.area > 10000 ? '<span class="tag big">&gt;10 000 м²</span>' : '';
+  return `<div class="popup"><b>${p.name}</b><br>
+    ${tag}<span class="tag">${p.dev}</span><br>
+    Площадь: ${p.area.toLocaleString('ru-RU')} м²<br>
+    Статус: ${p.status}<br>
+    <i>${p.note}</i><br>
+    <small>Источник: ${p.src}</small></div>`;
+}
+
+LAYERS.bigProjects.forEach(p=>{
+  L.circleMarker([p.lat,p.lng], {radius:10,color:'#e0b040',fillColor:'#e0b040',fillOpacity:.5})
+    .bindPopup(popupBig(p)).addTo(groups.big);
+});
+
+LAYERS.risk.forEach(r=>{
+  L.circleMarker([-34.62 + (r.comuna%5)*0.01, -58.40 + (r.comuna%4)*0.02],
+    {radius:14,color:'#c04040',fillColor:'#c04040',fillOpacity:.25})
+    .bindPopup(`<div class="popup"><b>Коммуна ${r.comuna}</b><br>
+      SAIDI: ${r.saidi} ч<br><small>${r.note}</small><br>
+      <small>Источник: ENRE</small></div>`).addTo(groups.risk);
+});
+
+document.getElementById('l-big').onchange = e => e.target.checked ? map.addLayer(groups.big) : map.removeLayer(groups.big);
+document.getElementById('l-risk').onchange = e => e.target.checked ? map.addLayer(groups.risk) : map.removeLayer(groups.risk);
+</script>
+</body>
+</html>
