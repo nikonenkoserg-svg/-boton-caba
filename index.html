@@ -36,9 +36,9 @@ const LAYERS = {
       src:"Audiencia Pública GCBA" }
   ],
   risk: [
-    { comuna:8, saidi:6.80, note:"Villa Soldati / Riachuelo / Lugano" },
-    { comuna:5, saidi:6.45, note:"Almagro / Boedo" },
-    { comuna:7, saidi:6.10, note:"Flores / Parque Chacabuco" }
+   { comuna:8, lat:-34.675, lng:-58.445, saidi:6.80, note:"Villa Soldati / Riachuelo / Lugano" },
+{ comuna:5, lat:-34.615, lng:-58.415, saidi:6.45, note:"Almagro / Boedo" },
+{ comuna:7, lat:-34.635, lng:-58.465, saidi:6.10, note:"Flores / Parque Chacabuco" }
   ]
 };
 
@@ -67,11 +67,11 @@ LAYERS.bigProjects.forEach(p=>{
 });
 
 LAYERS.risk.forEach(r=>{
-  L.circleMarker([-34.62 + (r.comuna%5)*0.01, -58.40 + (r.comuna%4)*0.02],
-    {radius:14,color:'#c04040',fillColor:'#c04040',fillOpacity:.25})
-    .bindPopup(`<div class="popup"><b>Коммуна ${r.comuna}</b><br>
-      SAIDI: ${r.saidi} ч<br><small>${r.note}</small><br>
-      <small>Источник: ENRE</small></div>`).addTo(groups.risk);
+ L.circleMarker([r.lat, r.lng],
+{radius:14,color:'#c04040',fillColor:'#c04040',fillOpacity:.25})
+.bindPopup(`<div class="popup"><b>Коммуна ${r.comuna}</b><br>
+SAIDI: ${r.saidi} ч<br><small>${r.note}</small><br>
+<small>Источник: ENRE</small></div>`).addTo(groups.risk);
 });
 
 document.getElementById('l-big').onchange = e => e.target.checked ? map.addLayer(groups.big) : map.removeLayer(groups.big);
