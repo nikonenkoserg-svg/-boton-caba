@@ -21,8 +21,10 @@
   <b>Слои</b>
   <label><input type="checkbox" id="l-big" checked> Крупные проекты</label>
   <label><input type="checkbox" id="l-risk" checked> Риск по коммунам</label>
+  <label><input type="checkbox" id="l-works"> Стройки (Obras)</label>
 </div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/papaparse@5.4.1/papaparse.min.js"></script>
 <script>
 const LAYERS = {
   bigProjects: [
@@ -36,9 +38,9 @@ const LAYERS = {
       src:"Audiencia Pública GCBA" }
   ],
   risk: [
-   { comuna:8, lat:-34.675, lng:-58.445, saidi:6.80, note:"Villa Soldati / Riachuelo / Lugano" },
-{ comuna:5, lat:-34.615, lng:-58.415, saidi:6.45, note:"Almagro / Boedo" },
-{ comuna:7, lat:-34.635, lng:-58.465, saidi:6.10, note:"Flores / Parque Chacabuco" }
+    { comuna:8, lat:-34.675, lng:-58.445, saidi:6.80, note:"Villa Soldati / Riachuelo / Lugano" },
+    { comuna:5, lat:-34.615, lng:-58.415, saidi:6.45, note:"Almagro / Boedo" },
+    { comuna:7, lat:-34.635, lng:-58.465, saidi:6.10, note:"Flores / Parque Chacabuco" }
   ]
 };
 
@@ -48,7 +50,8 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
 
 const groups = {
   big: L.layerGroup().addTo(map),
-  risk: L.layerGroup().addTo(map)
+  risk: L.layerGroup().addTo(map),
+  works: L.layerGroup() // по умолчанию выключен
 };
 
 function popupBig(p){
@@ -67,15 +70,60 @@ LAYERS.bigProjects.forEach(p=>{
 });
 
 LAYERS.risk.forEach(r=>{
- L.circleMarker([r.lat, r.lng],
-{radius:14,color:'#c04040',fillColor:'#c04040',fillOpacity:.25})
-.bindPopup(`<div class="popup"><b>Коммуна ${r.comuna}</b><br>
-SAIDI: ${r.saidi} ч<br><small>${r.note}</small><br>
-<small>Источник: ENRE</small></div>`).addTo(groups.risk);
+  L.circleMarker([r.lat, r.lng],
+    {radius:14,color:'#c04040',fillColor:'#c04040',fillOpacity:.25})
+    .bindPopup(`<div class="popup"><b>Коммуна ${r.comuna}</b><br>
+      SAIDI: ${r.saidi} ч<br><small>${r.note}</small><br>
+      <small>Источник: ENRE</small></div>`).addTo(groups.risk);
 });
 
+// Загрузка строек из CSV
+fetch('obras.csv')
+  .then(response => response.text())
+  .then(csvText => {
+    Papa.parse(csvText, {
+      header: true,
+      skipEmptyLines: true,
+      complete: function(results) {
+        let count = 0;
+        results.data.forEach(row => {
+          // Фильтр по дате (2024-2026)
+          const year = row.fecha ? parseInt(row.fecha.split('-')[0] || row.fecha.split('/')[2]) : 0;
+          if (year < 2024) return;
+
+          // Извлечение координат из WKT (формат POINT (lng lat))
+          const wkt = row.wkt_1 || row.wkt_2;
+          if (!wkt || !wkt.includes('POINT')) return;
+          
+          const coords = wkt.replace('POINT', '').replace(/[()]/g, '').trim().split(' ');
+          const lng = parseFloat(coords[0]);
+          const lat = parseFloat(coords[1]);
+
+          if (isNaN(lat) || isNaN(lng)) return;
+
+          // Рисуем точку
+          L.circleMarker([lat, lng], {radius: 3, color: '#888', fillColor: '#888', fillOpacity: 0.6})
+            .bindPopup(`<div class="popup">
+              <b>${row.descripcio || 'Стройка'}</b><br>
+              Адрес: ${row.ubicacion || '—'}<br>
+              Дата: ${row.fecha || '—'}<br>
+              Район: ${row.barrio || '—'} (Коммуна ${row.comuna || '—'})<br>
+              <small>Exp: ${row.expediente}</small>
+            </div>`)
+            .addTo(groups.works);
+          count++;
+        });
+        console.log(`Загружено строек: ${count}`);
+      }
+    });
+  })
+  .catch(err => console.error('Ошибка загрузки CSV:', err));
+
+// Переключатели слоев
 document.getElementById('l-big').onchange = e => e.target.checked ? map.addLayer(groups.big) : map.removeLayer(groups.big);
 document.getElementById('l-risk').onchange = e => e.target.checked ? map.addLayer(groups.risk) : map.removeLayer(groups.risk);
+document.getElementById('l-works').onchange = e => e.target.checked ? map.addLayer(groups.works) : map.removeLayer(groups.works);
 </script>
 </body>
 </html>
+
