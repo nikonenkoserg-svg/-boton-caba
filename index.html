@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Boton CABA — слои</title>
+<title>Boton CABA — карта</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <style>
   html,body,#map{height:100%;margin:0;background:#111;color:#eee;font-family:system-ui,sans-serif}
@@ -51,7 +51,7 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
 const groups = {
   big: L.layerGroup().addTo(map),
   risk: L.layerGroup().addTo(map),
-  works: L.layerGroup() // по умолчанию выключен
+  works: L.layerGroup()
 };
 
 function popupBig(p){
@@ -77,49 +77,84 @@ LAYERS.risk.forEach(r=>{
       <small>Источник: ENRE</small></div>`).addTo(groups.risk);
 });
 
-// Загрузка строек из CSV
-fetch('obras.csv')
-  .then(response => response.text())
-  .then(csvText => {
-    Papa.parse(csvText, {
-      header: true,
-      skipEmptyLines: true,
-      complete: function(results) {
-        let count = 0;
-        results.data.forEach(row => {
-          // Фильтр по дате (2024-2026)
-          const year = row.fecha ? parseInt(row.fecha.split('-')[0] || row.fecha.split('/')[2]) : 0;
-          if (year < 2024) return;
+// Универсальный парсер WKT
+function parseWKT(wkt) {
+  if (!wkt || typeof wkt !== 'string') return null;
+  // Ищем первый блок координат: (x y) или (x y, ...)
+  const match = wkt.match(/\(\s*([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)/);
+  if (match) {
+    // В WKT сначала идет долгота (X), потом широта (Y)
+    const lng = parseFloat(match[1]);
+    const lat = parseFloat(match[2]);
+    if (!isNaN(lat) && !isNaN(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+      return [lat, lng];
+    }
+  }
+  return null;
+}
 
-          // Извлечение координат из WKT (формат POINT (lng lat))
-          const wkt = row.wkt_1 || row.wkt_2;
-          if (!wkt || !wkt.includes('POINT')) return;
-          
-          const coords = wkt.replace('POINT', '').replace(/[()]/g, '').trim().split(' ');
-          const lng = parseFloat(coords[0]);
-          const lat = parseFloat(coords[1]);
+// Загрузка строек с проверкой названий файлов
+const filenames = ['obras.csv', 'Obras_Registradas.csv', 'obras.csv.csv', 'obras_registradas.csv'];
 
-          if (isNaN(lat) || isNaN(lng)) return;
-
-          // Рисуем точку
-          L.circleMarker([lat, lng], {radius: 3, color: '#888', fillColor: '#888', fillOpacity: 0.6})
-            .bindPopup(`<div class="popup">
-              <b>${row.descripcio || 'Стройка'}</b><br>
-              Адрес: ${row.ubicacion || '—'}<br>
-              Дата: ${row.fecha || '—'}<br>
-              Район: ${row.barrio || '—'} (Коммуна ${row.comuna || '—'})<br>
-              <small>Exp: ${row.expediente}</small>
-            </div>`)
-            .addTo(groups.works);
-          count++;
-        });
-        console.log(`Загружено строек: ${count}`);
+async function loadWorks() {
+  let csvText = null;
+  for (let fname of filenames) {
+    try {
+      const response = await fetch(fname);
+      if (response.ok) {
+        csvText = await response.text();
+        console.log(`Успешно загружен файл: ${fname}`);
+        break;
       }
-    });
-  })
-  .catch(err => console.error('Ошибка загрузки CSV:', err));
+    } catch (e) {
+      // Игнорируем ошибки fetch для несуществующих файлов
+    }
+  }
 
-// Переключатели слоев
+  if (!csvText) {
+    console.warn('CSV файл не найден. Проверьте название файла в репозитории.');
+    return;
+  }
+
+  Papa.parse(csvText, {
+    header: true,
+    skipEmptyLines: true,
+    complete: function(results) {
+      let count = 0;
+      results.data.forEach(row => {
+        // Фильтр по дате (2024-2026)
+        let year = 0;
+        if (row.fecha) {
+          const parts = row.fecha.split(/[-/]/);
+          if (parts.length === 3) {
+            year = parts[0].length === 4 ? parseInt(parts[0]) : parseInt(parts[2]);
+          }
+        }
+        if (year < 2024) return;
+
+        // Извлекаем координаты
+        const coords = parseWKT(row.wkt_1) || parseWKT(row.wkt_2);
+        if (!coords) return;
+
+        // Рисуем точку
+        L.circleMarker(coords, {radius: 3, color: '#888', fillColor: '#888', fillOpacity: 0.6})
+          .bindPopup(`<div class="popup">
+            <b>${row.descripcio || 'Стройка'}</b><br>
+            Адрес: ${row.ubicacion || '—'}<br>
+            Дата: ${row.fecha || '—'}<br>
+            Район: ${row.barrio || '—'} (Коммуна ${row.comuna || '—'})<br>
+            <small>Exp: ${row.expediente}</small>
+          </div>`)
+          .addTo(groups.works);
+        count++;
+      });
+      console.log(`Загружено строек: ${count}`);
+    }
+  });
+}
+
+loadWorks();
+
 document.getElementById('l-big').onchange = e => e.target.checked ? map.addLayer(groups.big) : map.removeLayer(groups.big);
 document.getElementById('l-risk').onchange = e => e.target.checked ? map.addLayer(groups.risk) : map.removeLayer(groups.risk);
 document.getElementById('l-works').onchange = e => e.target.checked ? map.addLayer(groups.works) : map.removeLayer(groups.works);
