@@ -49,27 +49,91 @@ const map = L.map('map').setView([-34.61,-58.38], 12);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
   {attribution:'©️ OpenStreetMap'}).addTo(map);
 
+// Создаем 3 независимые коробки для строек
 const groups = {
   big: L.layerGroup().addTo(map),
   risk: L.layerGroup().addTo(map),
-  works: L.layerGroup() // Теперь одна группа для всех строек
+  worksNew: L.layerGroup(),
+  worksDemo: L.layerGroup(),
+  worksRepair: L.layerGroup()
 };
+
+function bindPopupSafe(marker, html) {
+  marker.bindPopup(html);
+  marker.on('click', function() { map.closePopup(); this.openPopup(); });
+}
+
+LAYERS.bigProjects.forEach(p=>{
+  const marker = L.circleMarker([p.lat,p.lng], {radius:10,color:'#e0b040',fillColor:'#e0b040',fillOpacity:.5});
+  bindPopupSafe(marker, `<div class="popup"><b>${p.name}</b><br>${p.dev}<br>${p.status}</div>`);
+  marker.addTo(groups.big);
+});
+
+LAYERS.risk.forEach(r=>{
+  const marker = L.circleMarker([r.lat, r.lng], {radius:14,color:'#c04040',fillColor:'#c04040',fillOpacity:.25});
+  bindPopupSafe(marker, `<div class="popup"><b>Коммуна ${r.comuna}</b><br>SAIDI: ${r.saidi} ч</div>`);
+  marker.addTo(groups.risk);
+});
+
+function parseWKT(wkt) {
+  if (!wkt) return null;
+  const match = wkt.match(/\(\s*([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)/);
+  if (match) {
+    const lng = parseFloat(match[1]);
+    const lat = parseFloat(match[2]);
+    if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) return [lat, lng];
+  }
+  return null;
+}
+
+const filenames = ['obras.csv', 'obras_small.csv'];
+
+async function loadWorks() {
+  let csvText = null;
+  for (let fname of filenames) {
+    try {
+      const response = await fetch(fname);
+      if (response.ok) { csvText = await response.text(); break; }
+    } catch (e) { }
+  }
+  if (!csvText) return;
+
+  Papa.parse(csvText, {
+    header: true,
+    skipEmptyLines: true,
+    complete: function(results) {
+      const today = new Date().toLocaleDateString('ru-RU');
+      
+      results.data.forEach(row => {
+        let year = 0;
+        if (row.fecha) {
+          const parts = row.fecha.split(/[-/]/);
+          if (parts.length === 3) year = parts[0].length === 4 ? parseInt(parts[0]) : parseInt(parts[2]);
+        }
+        if (year < 2024) return;
+
+        const coords = parseWKT(row.wkt_2) || parseWKT(row.wkt_1);
+        if (!coords) return;
+
+        const desc = (row.descripcio || '').toLowerCase();
+        let targetGroup = groups.worksRepair;
         let color = '#888'; 
         let typeName = 'Ремонт / прочее';
         let radius = 5; 
 
         if (desc.includes('obra nueva') || desc.includes('demolicion total y obra')) {
+          targetGroup = groups.worksNew;
           color = '#e0b040'; 
           typeName = 'Новое строительство';
           radius = 7; 
         } else if (desc.includes('demolicion')) {
+          targetGroup = groups.worksDemo;
           color = '#c04040'; 
           typeName = 'Снос';
           radius = 7; 
         }
 
         const marker = L.circleMarker(coords, {radius: radius, color: color, fillColor: color, fillOpacity: 0.8, weight: 1});
-        marker.options.obraType = typeName; // Сохраняем тип прямо в маркере!
         
         bindPopupSafe(marker, `<div class="popup">
             <b>${typeName}</b><br>
@@ -82,51 +146,30 @@ const groups = {
             <span style="color:#aaa;font-size:10px;">Источник: GCBA</span>
           </div>`);
           
-        marker.addTo(groups.works);
+        marker.addTo(targetGroup); // Сразу кладем в нужную коробку
       });
-      applyFilters(); // Применяем фильтры после загрузки
+      updateWorksVisibility(); // Включаем слои, если галочки стоят
     }
   });
 }
 
-// Функция фильтрации, которая полностью очищает слой и заново добавляет только нужное
-function applyFilters() {
-  if (!document.getElementById('l-works').checked) {
-    map.removeLayer(groups.works);
-    return;
-  }
+// Управление видимостью коробок
+function updateWorksVisibility() {
+  const worksChecked = document.getElementById('l-works').checked;
+  const newChecked = document.querySelector('.f-work[value="new"]').checked;
+  const demoChecked = document.querySelector('.f-work[value="demo"]').checked;
+  const repairChecked = document.querySelector('.f-work[value="repair"]').checked;
 
-  groups.works.clearLayers();
-  
-  const showNew = document.querySelector('.f-work[value="new"]').checked;
-  const showDemo = document.querySelector('.f-work[value="demo"]').checked;
-  const showRepair = document.querySelector('.f-work[value="repair"]').checked;
-
-  // Проходим по всем маркерам, которые мы сохранили, и добавляем обратно только те, что разрешены
-  groups.works.eachLayer(marker => {
-    const type = marker.options.obraType;
-    if (
-      (showNew && type === 'Новое строительство') ||
-      (showDemo && type === 'Снос') ||
-      (showRepair && type === 'Ремонт / прочее')
-    ) {
-      marker.addTo(groups.works);
-    }
-  });
+  if (worksChecked && newChecked) map.addLayer(groups.worksNew); else map.removeLayer(groups.worksNew);
+  if (worksChecked && demoChecked) map.addLayer(groups.worksDemo); else map.removeLayer(groups.worksDemo);
+  if (worksChecked && repairChecked) map.addLayer(groups.worksRepair); else map.removeLayer(groups.worksRepair);
 }
 
-// Навешиваем обработчики
+// Обработчики
 document.getElementById('l-big').onchange = e => e.target.checked ? map.addLayer(groups.big) : map.removeLayer(groups.big);
 document.getElementById('l-risk').onchange = e => e.target.checked ? map.addLayer(groups.risk) : map.removeLayer(groups.risk);
-
-document.getElementById('l-works').onchange = (e) => {
-  if (e.target.checked) { map.addLayer(groups.works); applyFilters(); } 
-  else { map.removeLayer(groups.works); }
-};
-
-document.querySelectorAll('.f-work').forEach(el => {
-  el.onchange = applyFilters;
-});
+document.getElementById('l-works').onchange = updateWorksVisibility;
+document.querySelectorAll('.f-work').forEach(el => el.onchange = updateWorksVisibility);
 
 loadWorks();
 </script>
