@@ -120,14 +120,20 @@ async function loadWorks() {
         let typeName = 'Ремонт / прочее';
         let radius = 4; 
 
+        // 1. Проверяем на снос
         if (desc.includes('demolicion')) {
           targetGroup = groups.worksDemo;
           color = '#c04040'; 
           typeName = 'Снос';
           radius = 8; 
-        } else if (desc.includes('obra nueva') || desc.includes('construccion') || desc.includes('edificacion')) {
-          // Исключаем мелкие инженерные проекты, которые маскируются под стройку
-          if (!desc.includes('instalacion') && !desc.includes('prevencion') && !desc.includes('termica') && !desc.includes('electrica')) {
+        } 
+        // 2. Проверяем на строительство
+        else if (desc.includes('obra nueva') || desc.includes('construccion') || desc.includes('edificacion')) {
+          
+          // Отсекаем ТОЛЬКО явный мусор (регистрация проектов на оборудование)
+          const isJunk = desc.startsWith('registro de proyecto') || desc.includes('contra incendios');
+          
+          if (!isJunk) {
             targetGroup = groups.worksNew;
             color = '#e0b040'; 
             typeName = 'Новое строительство';
