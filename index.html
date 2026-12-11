@@ -118,24 +118,25 @@ async function loadWorks() {
         let targetGroup = groups.worksRepair;
         let color = '#888'; 
         let typeName = 'Ремонт / прочее';
-        let radius = 4; // Серые делаем маленькими, чтобы не мешали
+        let radius = 4; 
 
-        // РАСШИРЕННЫЙ ПОИСК
         if (desc.includes('demolicion')) {
           targetGroup = groups.worksDemo;
-          color = '#c04040'; // Красный
+          color = '#c04040'; 
           typeName = 'Снос';
           radius = 8; 
-        } else if (desc.includes('obra nueva') || desc.includes('construccion') || desc.includes('edificacion') || desc.includes('proyecto')) {
-          targetGroup = groups.worksNew;
-          color = '#e0b040'; // Желтый
-          typeName = 'Новое строительство';
-          radius = 8; 
+        } else if (desc.includes('obra nueva') || desc.includes('construccion') || desc.includes('edificacion')) {
+          // Исключаем мелкие инженерные проекты, которые маскируются под стройку
+          if (!desc.includes('instalacion') && !desc.includes('prevencion') && !desc.includes('termica') && !desc.includes('electrica')) {
+            targetGroup = groups.worksNew;
+            color = '#e0b040'; 
+            typeName = 'Новое строительство';
+            radius = 8; 
+          }
         }
 
         const marker = L.circleMarker(coords, {radius: radius, color: color, fillColor: color, fillOpacity: 0.8, weight: 1});
         
-        // Желтые и красные точки всегда сверху
         if (typeName !== 'Ремонт / прочее') {
            marker.bringToFront(); 
         }
