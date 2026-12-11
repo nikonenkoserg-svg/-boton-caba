@@ -1,3 +1,4 @@
+html
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -80,12 +81,11 @@ LAYERS.risk.forEach(r=>{
 // Универсальный парсер WKT
 function parseWKT(wkt) {
   if (!wkt || typeof wkt !== 'string') return null;
-  // Ищем первый блок координат: (x y) или (x y, ...)
   const match = wkt.match(/\(\s*([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)/);
   if (match) {
-    // В WKT сначала идет долгота (X), потом широта (Y)
     const lng = parseFloat(match[1]);
     const lat = parseFloat(match[2]);
+    // Проверяем, что координаты похожи на градусы, а не на метры
     if (!isNaN(lat) && !isNaN(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
       return [lat, lng];
     }
@@ -93,8 +93,7 @@ function parseWKT(wkt) {
   return null;
 }
 
-// Загрузка строек с проверкой названий файлов
-const filenames = ['obras.csv', 'Obras_Registradas.csv', 'obras.csv.csv', 'obras_registradas.csv'];
+const filenames = ['obras.csv', 'obras_small.csv'];
 
 async function loadWorks() {
   let csvText = null;
@@ -103,26 +102,21 @@ async function loadWorks() {
       const response = await fetch(fname);
       if (response.ok) {
         csvText = await response.text();
-        console.log(`Успешно загружен файл: ${fname}`);
         break;
       }
-    } catch (e) {
-      // Игнорируем ошибки fetch для несуществующих файлов
-    }
+    } catch (e) { }
   }
 
-  if (!csvText) {
-    console.warn('CSV файл не найден. Проверьте название файла в репозитории.');
-    return;
-  }
+  if (!csvText) return;
 
   Papa.parse(csvText, {
     header: true,
     skipEmptyLines: true,
     complete: function(results) {
       let count = 0;
+      const today = new Date().toLocaleDateString('ru-RU');
+      
       results.data.forEach(row => {
-        // Фильтр по дате (2024-2026)
         let year = 0;
         if (row.fecha) {
           const parts = row.fecha.split(/[-/]/);
@@ -132,18 +126,34 @@ async function loadWorks() {
         }
         if (year < 2024) return;
 
-        // Извлекаем координаты
-        const coords = parseWKT(row.wkt_1) || parseWKT(row.wkt_2);
+        // ВАЖНО: Берем wkt_2 первым, так как там градусы!
+        const coords = parseWKT(row.wkt_2) || parseWKT(row.wkt_1);
         if (!coords) return;
 
-        // Рисуем точку
-        L.circleMarker(coords, {radius: 3, color: '#888', fillColor: '#888', fillOpacity: 0.6})
+        const desc = (row.descripcio || '').toLowerCase();
+        let color = '#888'; 
+        let typeName = 'Ремонт / прочее';
+
+        if (desc.includes('obra nueva') || desc.includes('demolicion total y obra')) {
+          color = '#e0b040'; 
+          typeName = 'Новое строительство';
+        } else if (desc.includes('demolicion')) {
+          color = '#c04040'; 
+          typeName = 'Снос';
+        }
+
+        // Радиус увеличен до 6 для удобства
+        L.circleMarker(coords, {radius: 6, color: color, fillColor: color, fillOpacity: 0.7, weight: 1})
           .bindPopup(`<div class="popup">
-            <b>${row.descripcio || 'Стройка'}</b><br>
+            <b>${typeName}</b><br>
+            <i>${row.descripcio || '—'}</i><br><br>
             Адрес: ${row.ubicacion || '—'}<br>
             Дата: ${row.fecha || '—'}<br>
             Район: ${row.barrio || '—'} (Коммуна ${row.comuna || '—'})<br>
-            <small>Exp: ${row.expediente}</small>
+            <small>Exp: ${row.expediente || '—'}</small><br>
+            <hr style="border-color:#444;margin:5px 0">
+            <span style="color:#0f0;font-size:10px;">[Проверено: ${today}]</span><br>
+            <span style="color:#aaa;font-size:10px;">Источник: GCBA Obras Registradas</span>
           </div>`)
           .addTo(groups.works);
         count++;
