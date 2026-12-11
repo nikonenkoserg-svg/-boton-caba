@@ -49,7 +49,6 @@ const map = L.map('map').setView([-34.61,-58.38], 12);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
   {attribution:'©️ OpenStreetMap'}).addTo(map);
 
-// Создаем 3 независимые коробки для строек
 const groups = {
   big: L.layerGroup().addTo(map),
   risk: L.layerGroup().addTo(map),
@@ -119,22 +118,28 @@ async function loadWorks() {
         let targetGroup = groups.worksRepair;
         let color = '#888'; 
         let typeName = 'Ремонт / прочее';
-        let radius = 5; 
+        let radius = 4; // Серые делаем маленькими, чтобы не мешали
 
-        if (desc.includes('obra nueva') || desc.includes('demolicion total y obra')) {
-          targetGroup = groups.worksNew;
-          color = '#e0b040'; 
-          typeName = 'Новое строительство';
-          radius = 7; 
-        } else if (desc.includes('demolicion')) {
+        // РАСШИРЕННЫЙ ПОИСК
+        if (desc.includes('demolicion')) {
           targetGroup = groups.worksDemo;
-          color = '#c04040'; 
+          color = '#c04040'; // Красный
           typeName = 'Снос';
-          radius = 7; 
+          radius = 8; 
+        } else if (desc.includes('obra nueva') || desc.includes('construccion') || desc.includes('edificacion') || desc.includes('proyecto')) {
+          targetGroup = groups.worksNew;
+          color = '#e0b040'; // Желтый
+          typeName = 'Новое строительство';
+          radius = 8; 
         }
 
         const marker = L.circleMarker(coords, {radius: radius, color: color, fillColor: color, fillOpacity: 0.8, weight: 1});
         
+        // Желтые и красные точки всегда сверху
+        if (typeName !== 'Ремонт / прочее') {
+           marker.bringToFront(); 
+        }
+
         bindPopupSafe(marker, `<div class="popup">
             <b>${typeName}</b><br>
             <i>${row.descripcio || '—'}</i><br><br>
@@ -146,14 +151,13 @@ async function loadWorks() {
             <span style="color:#aaa;font-size:10px;">Источник: GCBA</span>
           </div>`);
           
-        marker.addTo(targetGroup); // Сразу кладем в нужную коробку
+        marker.addTo(targetGroup); 
       });
-      updateWorksVisibility(); // Включаем слои, если галочки стоят
+      updateWorksVisibility(); 
     }
   });
 }
 
-// Управление видимостью коробок
 function updateWorksVisibility() {
   const worksChecked = document.getElementById('l-works').checked;
   const newChecked = document.querySelector('.f-work[value="new"]').checked;
@@ -165,7 +169,6 @@ function updateWorksVisibility() {
   if (worksChecked && repairChecked) map.addLayer(groups.worksRepair); else map.removeLayer(groups.worksRepair);
 }
 
-// Обработчики
 document.getElementById('l-big').onchange = e => e.target.checked ? map.addLayer(groups.big) : map.removeLayer(groups.big);
 document.getElementById('l-risk').onchange = e => e.target.checked ? map.addLayer(groups.risk) : map.removeLayer(groups.risk);
 document.getElementById('l-works').onchange = updateWorksVisibility;
@@ -175,5 +178,3 @@ loadWorks();
 </script>
 </body>
 </html>
-
-
