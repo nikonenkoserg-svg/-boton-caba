@@ -12,7 +12,6 @@
   .panel label{display:block;margin:4px 0;cursor:pointer}
   .sub{padding-left: 15px; font-size: 12px; color: #aaa;}
   .popup{font-size:13px;line-height:1.35}
-  .btn{background:#333;color:#fff;border:1px solid #555;padding:5px;margin-top:10px;width:100%;border-radius:5px;font-size:12px}
 </style>
 </head>
 <body>
@@ -21,14 +20,13 @@
   <b>Слои</b>
   <label><input type="checkbox" id="l-big" checked> Крупные проекты</label>
   <label><input type="checkbox" id="l-risk" checked> Риск по коммунам</label>
-  <label><input type="checkbox" id="l-works" checked> Стройки (Obras)</label>
+  <label><input type="checkbox" id="l-works"> Стройки (Obras)</label>
   
   <div class="sub">
     <label><input type="checkbox" class="f-work" value="new" checked> Строительство</label>
     <label><input type="checkbox" class="f-work" value="demo" checked> Снос</label>
     <label><input type="checkbox" class="f-work" value="repair" checked> Ремонт</label>
   </div>
-  <button class="btn" id="btn-debug">Скачать типы работ</button>
 </div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/papaparse@5.4.1/papaparse.min.js"></script>
@@ -48,14 +46,15 @@ const LAYERS = {
 };
 
 const map = L.map('map').setView([-34.61,-58.38], 12);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
+  {attribution:'©️ OpenStreetMap'}).addTo(map);
 
 const groups = {
   big: L.layerGroup().addTo(map),
   risk: L.layerGroup().addTo(map),
-  worksNew: L.layerGroup().addTo(map),
-  worksDemo: L.layerGroup().addTo(map),
-  worksRepair: L.layerGroup().addTo(map)
+  worksNew: L.layerGroup(),
+  worksDemo: L.layerGroup(),
+  worksRepair: L.layerGroup()
 };
 
 function bindPopupSafe(marker, html) {
@@ -86,11 +85,10 @@ function parseWKT(wkt) {
   return null;
 }
 
-let globalCsvData = []; 
+const filenames = ['obras.csv', 'obras_small.csv'];
 
 async function loadWorks() {
   let csvText = null;
-  const filenames = ['obras.csv', 'obras_small.csv'];
   for (let fname of filenames) {
     try {
       const response = await fetch(fname);
@@ -104,7 +102,6 @@ async function loadWorks() {
     skipEmptyLines: true,
     complete: function(results) {
       const today = new Date().toLocaleDateString('ru-RU');
-      globalCsvData = results.data;
       
       results.data.forEach(row => {
         let year = 0;
@@ -123,20 +120,27 @@ async function loadWorks() {
         let typeName = 'Ремонт / прочее';
         let radius = 4; 
 
+        // --- ЛОГИКА ФИЛЬТРАЦИИ ---
+
+        // 1. Снос
         if (desc.includes('demolicion')) {
           targetGroup = groups.worksDemo;
           color = '#c04040'; 
           typeName = 'Снос';
           radius = 8; 
         } 
-        else if (desc.includes('obra nueva') || desc.includes('construccion') || desc.includes('edificacion') || desc.includes('proyecto')) {
-          const isJunk = desc.includes('instalacion') || desc.includes('contra incendios') || desc.includes('termica') || desc.includes('electrica') || desc.includes('ventilacion');
-          if (!isJunk) {
-            targetGroup = groups.worksNew;
-            color = '#e0b040'; 
-            typeName = 'Новое строительство';
-            radius = 8; 
-          }
+        // 2. Строительство (Опираемся на реальные названия из файла)
+        else if (
+          desc.includes('obra nueva') || 
+          desc.includes('ejecucion de obra civil') || 
+          desc.includes('permiso de obra mayor') || 
+          desc.includes('permiso de obra media') ||
+          desc.includes('remodelacion/reparacion/construccion')
+        ) {
+          targetGroup = groups.worksNew;
+          color = '#e0b040'; 
+          typeName = 'Новое строительство';
+          radius = 8; 
         }
 
         const marker = L.circleMarker(coords, {radius: radius, color: color, fillColor: color, fillOpacity: 0.8, weight: 1});
@@ -178,33 +182,6 @@ document.getElementById('l-big').onchange = e => e.target.checked ? map.addLayer
 document.getElementById('l-risk').onchange = e => e.target.checked ? map.addLayer(groups.risk) : map.removeLayer(groups.risk);
 document.getElementById('l-works').onchange = updateWorksVisibility;
 document.querySelectorAll('.f-work').forEach(el => el.onchange = updateWorksVisibility);
-
-// Функция для скачивания списка типов (чтобы больше не гадать)
-document.getElementById('btn-debug').onclick = function() {
-  const types = new Set();
-  globalCsvData.forEach(row => {
-    let year = 0;
-    if (row.fecha) {
-      const parts = row.fecha.split(/[-/]/);
-      if (parts.length === 3) year = parts[0].length === 4 ? parseInt(parts[0]) : parseInt(parts[2]);
-    }
-    if (year >= 2024 && row.descripcio) {
-      types.add(row.descripcio.trim());
-    }
-  });
-  
-  const sortedTypes = Array.from(types).sort();
-  const blob = new Blob([sortedTypes.join('\n')], {type: 'text/plain'});
-  const url = window.URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.style.display = 'none';
-  a.href = url;
-  a.download = 'tipos_obras.txt';
-  document.body.appendChild(a);
-  a.click();
-  window.URL.revokeObjectURL(url);
-  alert(`Скачано типов: ${sortedTypes.length}. Отправь этот файл ИИ.`);
-};
 
 loadWorks();
 </script>
