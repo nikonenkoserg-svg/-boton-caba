@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Boton CABA — карта</title>
+<title>Boton CABA — Паспорт Объекта</title>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <style>
   html,body,#map{height:100%;margin:0;background:#111;color:#eee;font-family:system-ui,sans-serif}
@@ -11,7 +11,9 @@
          padding:10px;border-radius:10px;font-size:13px;max-width:220px}
   .panel label{display:block;margin:4px 0;cursor:pointer}
   .sub{padding-left: 15px; font-size: 12px; color: #aaa;}
-  .popup{font-size:13px;line-height:1.35}
+  .popup{font-size:13px;line-height:1.4}
+  .history-item{border-bottom:1px solid #444; padding:5px 0;}
+  .history-item:last-child{border-bottom:none;}
 </style>
 </head>
 <body>
@@ -20,6 +22,7 @@
   <b>Слои</b>
   <label><input type="checkbox" id="l-big" checked> Крупные проекты</label>
   <label><input type="checkbox" id="l-risk" checked> Риск по коммунам</label>
+  <label><input type="checkbox" id="l-districts" checked> Районы (Паспорт)</label>
   <label><input type="checkbox" id="l-works"> Стройки (Obras)</label>
   
   <div class="sub">
@@ -33,10 +36,8 @@
 <script>
 const LAYERS = {
   bigProjects: [
-    { id:"ramblas", name:"Ramblas del Plata (IRSA)", lat:-34.6211, lng:-58.3461,
-      area:715713.93, dev:"IRSA", status:"Слушание 22.06.2026" },
-    { id:"centimetro", name:"Vivienda Colectiva (Centímetro S.A.)", lat:-34.6037, lng:-58.3816,
-      area:21902.98, dev:"Centímetro S.A.", status:"Слушание 29.07.2026" }
+    { id:"ramblas", name:"Ramblas del Plata (IRSA)", lat:-34.6211, lng:-58.3461, area:715713.93, dev:"IRSA", status:"Слушание 22.06.2026" },
+    { id:"centimetro", name:"Vivienda Colectiva (Centímetro S.A.)", lat:-34.6037, lng:-58.3816, area:21902.98, dev:"Centímetro S.A.", status:"Слушание 29.07.2026" }
   ],
   risk: [
     { comuna:8, lat:-34.675, lng:-58.445, saidi:6.80 },
@@ -46,22 +47,23 @@ const LAYERS = {
 };
 
 const map = L.map('map').setView([-34.61,-58.38], 12);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',
-  {attribution:'©️ OpenStreetMap'}).addTo(map);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'©️ OpenStreetMap'}).addTo(map);
 
 const groups = {
   big: L.layerGroup().addTo(map),
   risk: L.layerGroup().addTo(map),
+  districts: L.layerGroup().addTo(map),
   worksNew: L.layerGroup(),
   worksDemo: L.layerGroup(),
   worksRepair: L.layerGroup()
 };
 
 function bindPopupSafe(marker, html) {
-  marker.bindPopup(html);
+  marker.bindPopup(html, {maxHeight: 300});
   marker.on('click', function() { map.closePopup(); this.openPopup(); });
 }
 
+// 1. Отрисовка крупных проектов и рисков
 LAYERS.bigProjects.forEach(p=>{
   const marker = L.circleMarker([p.lat,p.lng], {radius:10,color:'#e0b040',fillColor:'#e0b040',fillOpacity:.5});
   bindPopupSafe(marker, `<div class="popup"><b>${p.name}</b><br>${p.dev}<br>${p.status}</div>`);
@@ -74,6 +76,20 @@ LAYERS.risk.forEach(r=>{
   marker.addTo(groups.risk);
 });
 
+// 2. Заглушка для районов (рисуем приблизительные круги, пока не загрузили GeoJSON)
+const districts = [
+  { name: "Palermo", lat: -34.58, lng: -58.43, risk: "Средний" },
+  { name: "San Cristobal", lat: -34.62, lng: -58.40, risk: "Высокий (много сносов)" },
+  { name: "Almagro", lat: -34.61, lng: -58.42, risk: "Средний" },
+  { name: "Puerto Madero", lat: -34.61, lng: -58.36, risk: "Низкий" }
+];
+districts.forEach(d => {
+  const circle = L.circle([d.lat, d.lng], {radius: 1500, color: '#3b82f6', fillOpacity: 0.1, weight: 2});
+  bindPopupSafe(circle, `<div class="popup"><b>Район: ${d.name}</b><br>Инфраструктурный риск: ${d.risk}<br><hr><span style="font-size:10px;color:#aaa">Кликните по точкам внутри района для деталей</span></div>`);
+  circle.addTo(groups.districts);
+});
+
+// 3. Парсер WKT и загрузка строек с "Паспортом адреса"
 function parseWKT(wkt) {
   if (!wkt) return null;
   const match = wkt.match(/\(\s*([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)/);
@@ -103,6 +119,9 @@ async function loadWorks() {
     complete: function(results) {
       const today = new Date().toLocaleDateString('ru-RU');
       
+      // Группируем данные по адресу, чтобы создать "Паспорт"
+      const addressMap = {};
+      
       results.data.forEach(row => {
         let year = 0;
         if (row.fecha) {
@@ -114,54 +133,61 @@ async function loadWorks() {
         const coords = parseWKT(row.wkt_2) || parseWKT(row.wkt_1);
         if (!coords) return;
 
-        const desc = (row.descripcio || '').toLowerCase();
-        let targetGroup = groups.worksRepair;
-        let color = '#888'; 
-        let fillOpacity = 0.5; // По умолчанию полупрозрачные
-        let typeName = 'Ремонт / прочее';
-        let radius = 4; 
-
-        if (desc.includes('demolicion')) {
-          targetGroup = groups.worksDemo;
-          color = '#c04040'; 
-          fillOpacity = 0.3; // Снос делаем сильно прозрачным, чтобы не перекрывал
-          typeName = 'Снос';
-          radius = 6; 
-        } 
-        else if (
-          desc.includes('obra nueva') || 
-          desc.includes('ejecucion de obra civil') || 
-          desc.includes('permiso de obra mayor') || 
-          desc.includes('permiso de obra media') ||
-          desc.includes('remodelacion/reparacion/construccion')
-        ) {
-          targetGroup = groups.worksNew;
-          color = '#e0b040'; 
-          fillOpacity = 0.9; // Строительство делаем плотным и заметным
-          typeName = 'Новое строительство';
-          radius = 8; 
+        const addr = (row.ubicacion || 'Неизвестный адрес').trim();
+        if (!addressMap[addr]) {
+          addressMap[addr] = { coords: coords, events: [] };
         }
-
-        const marker = L.circleMarker(coords, {radius: radius, color: color, fillColor: color, fillOpacity: fillOpacity, weight: 1});
         
-        // Желтые всегда сверху
-        if (typeName === 'Новое строительство') {
-           marker.bringToFront(); 
+        addressMap[addr].events.push({
+          desc: row.descripcio,
+          date: row.fecha,
+          exp: row.expediente,
+          barrio: row.barrio
+        });
+      });
+
+      // Теперь рисуем точки на основе сгруппированных данных
+      for (const [addr, data] of Object.entries(addressMap)) {
+        let hasNew = false;
+        let hasDemo = false;
+        
+        // Формируем HTML для паспорта (история)
+        let historyHtml = `<div class="popup"><b>📋 ПАСПОРТ: ${addr}</b><br><span style="font-size:11px;color:#aaa">${data.events[0].barrio || '—'}</span><hr>`;
+        
+        data.events.forEach(ev => {
+          const descLower = (ev.desc || '').toLowerCase();
+          if (descLower.includes('demolicion')) hasDemo = true;
+          if (descLower.includes('obra nueva') || descLower.includes('ejecucion de obra civil') || descLower.includes('obra mayor') || descLower.includes('obra media')) hasNew = true;
+          
+          historyHtml += `<div class="history-item">
+            <b>${ev.date ? ev.date.split(' ')[0] : '—'}</b><br>
+            <i>${ev.desc}</i><br>
+            <small style="color:#aaa">Exp: ${ev.exp}</small>
+          </div>`;
+        });
+
+        historyHtml += `<hr><span style="color:#0f0;font-size:10px;">[Проверено: ${today}]</span></div>`;
+
+        // Определяем приоритетный цвет для точки (если есть стройка — желтый, иначе снос — красный)
+        let targetGroup = groups.worksRepair;
+        let color = '#888';
+        let radius = 5;
+        
+        if (hasNew) {
+          targetGroup = groups.worksNew;
+          color = '#e0b040';
+          radius = 8;
+        } else if (hasDemo) {
+          targetGroup = groups.worksDemo;
+          color = '#c04040';
+          radius = 7;
         }
 
-        bindPopupSafe(marker, `<div class="popup">
-            <b>${typeName}</b><br>
-            <i>${row.descripcio || '—'}</i><br><br>
-            Адрес: ${row.ubicacion || '—'}<br>
-            Дата: ${row.fecha || '—'}<br>
-            Район: ${row.barrio || '—'}<br>
-            <hr style="border-color:#444;margin:5px 0">
-            <span style="color:#0f0;font-size:10px;">[Проверено: ${today}]</span><br>
-            <span style="color:#aaa;font-size:10px;">Источник: GCBA</span>
-          </div>`);
-          
-        marker.addTo(targetGroup); 
-      });
+        const marker = L.circleMarker(data.coords, {radius: radius, color: color, fillColor: color, fillOpacity: 0.8, weight: 1});
+        bindPopupSafe(marker, historyHtml);
+        marker.addTo(targetGroup);
+      }
+      
       updateWorksVisibility(); 
     }
   });
@@ -180,6 +206,7 @@ function updateWorksVisibility() {
 
 document.getElementById('l-big').onchange = e => e.target.checked ? map.addLayer(groups.big) : map.removeLayer(groups.big);
 document.getElementById('l-risk').onchange = e => e.target.checked ? map.addLayer(groups.risk) : map.removeLayer(groups.risk);
+document.getElementById('l-districts').onchange = e => e.target.checked ? map.addLayer(groups.districts) : map.removeLayer(groups.districts);
 document.getElementById('l-works').onchange = updateWorksVisibility;
 document.querySelectorAll('.f-work').forEach(el => el.onchange = updateWorksVisibility);
 
