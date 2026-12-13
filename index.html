@@ -63,7 +63,6 @@ function bindPopupSafe(marker, html) {
   marker.on('click', function() { map.closePopup(); this.openPopup(); });
 }
 
-// 1. Отрисовка крупных проектов и рисков
 LAYERS.bigProjects.forEach(p=>{
   const marker = L.circleMarker([p.lat,p.lng], {radius:10,color:'#e0b040',fillColor:'#e0b040',fillOpacity:.5});
   bindPopupSafe(marker, `<div class="popup"><b>${p.name}</b><br>${p.dev}<br>${p.status}</div>`);
@@ -76,20 +75,45 @@ LAYERS.risk.forEach(r=>{
   marker.addTo(groups.risk);
 });
 
-// 2. Заглушка для районов (рисуем приблизительные круги, пока не загрузили GeoJSON)
-const districts = [
-  { name: "Palermo", lat: -34.58, lng: -58.43, risk: "Средний" },
-  { name: "San Cristobal", lat: -34.62, lng: -58.40, risk: "Высокий (много сносов)" },
-  { name: "Almagro", lat: -34.61, lng: -58.42, risk: "Средний" },
-  { name: "Puerto Madero", lat: -34.61, lng: -58.36, risk: "Низкий" }
-];
-districts.forEach(d => {
-  const circle = L.circle([d.lat, d.lng], {radius: 1500, color: '#3b82f6', fillOpacity: 0.1, weight: 2});
-  bindPopupSafe(circle, `<div class="popup"><b>Район: ${d.name}</b><br>Инфраструктурный риск: ${d.risk}<br><hr><span style="font-size:10px;color:#aaa">Кликните по точкам внутри района для деталей</span></div>`);
-  circle.addTo(groups.districts);
-});
+// 1. Загрузка районов из GeoJSON
+let worksData = []; 
 
-// 3. Парсер WKT и загрузка строек с "Паспортом адреса"
+fetch('barrios.geojson')
+  .then(response => response.json())
+  .then(geojson => {
+    L.geoJSON(geojson, {
+      style: {
+        color: '#3b82f6', 
+        weight: 1.5,
+        fillOpacity: 0.05
+      },
+      onEachFeature: function(feature, layer) {
+        const barrioName = feature.properties.nombre || 'Район';
+        
+        layer.on('click', function() {
+          const inBarrio = worksData.filter(w => layer.getBounds().contains(w.coords));
+          const countNew = inBarrio.filter(w => w.type === 'new').length;
+          const countDemo = inBarrio.filter(w => w.type === 'demo').length;
+          const countRepair = inBarrio.filter(w => w.type === 'repair').length;
+
+          layer.bindPopup(`<div class="popup">
+            <b>Район: ${barrioName}</b><br><br>
+            🏗 Новое строительство: <b>${countNew}</b><br>
+            🔴 Снос: <b>${countDemo}</b><br>
+            🔧 Ремонт/прочее: <b>${countRepair}</b><br>
+            <hr style="border-color:#444;margin:5px 0">
+            <span style="font-size:10px;color:#aaa">Кликните по точкам внутри района для деталей</span>
+          </div>`).openPopup();
+        });
+        
+        layer.on('mouseover', function() { this.setStyle({fillOpacity: 0.2}); });
+        layer.on('mouseout', function() { this.setStyle({fillOpacity: 0.05}); });
+      }
+    }).addTo(groups.districts);
+  })
+  .catch(err => console.error("Ошибка загрузки районов:", err));
+
+// 2. Парсер WKT и загрузка строек
 function parseWKT(wkt) {
   if (!wkt) return null;
   const match = wkt.match(/\(\s*([-+]?\d*\.?\d+)\s+([-+]?\d*\.?\d+)/);
@@ -118,8 +142,6 @@ async function loadWorks() {
     skipEmptyLines: true,
     complete: function(results) {
       const today = new Date().toLocaleDateString('ru-RU');
-      
-      // Группируем данные по адресу, чтобы создать "Паспорт"
       const addressMap = {};
       
       results.data.forEach(row => {
@@ -134,24 +156,15 @@ async function loadWorks() {
         if (!coords) return;
 
         const addr = (row.ubicacion || 'Неизвестный адрес').trim();
-        if (!addressMap[addr]) {
-          addressMap[addr] = { coords: coords, events: [] };
-        }
-        
+        if (!addressMap[addr]) { addressMap[addr] = { coords: coords, events: [] }; }
         addressMap[addr].events.push({
-          desc: row.descripcio,
-          date: row.fecha,
-          exp: row.expediente,
-          barrio: row.barrio
+          desc: row.descripcio, date: row.fecha, exp: row.expediente, barrio: row.barrio
         });
       });
 
-      // Теперь рисуем точки на основе сгруппированных данных
       for (const [addr, data] of Object.entries(addressMap)) {
         let hasNew = false;
         let hasDemo = false;
-        
-        // Формируем HTML для паспорта (история)
         let historyHtml = `<div class="popup"><b>📋 ПАСПОРТ: ${addr}</b><br><span style="font-size:11px;color:#aaa">${data.events[0].barrio || '—'}</span><hr>`;
         
         data.events.forEach(ev => {
@@ -165,23 +178,16 @@ async function loadWorks() {
             <small style="color:#aaa">Exp: ${ev.exp}</small>
           </div>`;
         });
-
         historyHtml += `<hr><span style="color:#0f0;font-size:10px;">[Проверено: ${today}]</span></div>`;
 
-        // Определяем приоритетный цвет для точки (если есть стройка — желтый, иначе снос — красный)
         let targetGroup = groups.worksRepair;
-        let color = '#888';
-        let radius = 5;
+        let color = '#888'; let radius = 5;
+        let type = 'repair';
         
-        if (hasNew) {
-          targetGroup = groups.worksNew;
-          color = '#e0b040';
-          radius = 8;
-        } else if (hasDemo) {
-          targetGroup = groups.worksDemo;
-          color = '#c04040';
-          radius = 7;
-        }
+        if (hasNew) { targetGroup = groups.worksNew; color = '#e0b040'; radius = 8; type = 'new'; }
+        else if (hasDemo) { targetGroup = groups.worksDemo; color = '#c04040'; radius = 7; type = 'demo'; }
+
+        worksData.push({ coords: data.coords, type: type });
 
         const marker = L.circleMarker(data.coords, {radius: radius, color: color, fillColor: color, fillOpacity: 0.8, weight: 1});
         bindPopupSafe(marker, historyHtml);
