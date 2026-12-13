@@ -117,19 +117,17 @@ async function loadWorks() {
         const desc = (row.descripcio || '').toLowerCase();
         let targetGroup = groups.worksRepair;
         let color = '#888'; 
+        let fillOpacity = 0.5; // По умолчанию полупрозрачные
         let typeName = 'Ремонт / прочее';
         let radius = 4; 
 
-        // --- ЛОГИКА ФИЛЬТРАЦИИ ---
-
-        // 1. Снос
         if (desc.includes('demolicion')) {
           targetGroup = groups.worksDemo;
           color = '#c04040'; 
+          fillOpacity = 0.3; // Снос делаем сильно прозрачным, чтобы не перекрывал
           typeName = 'Снос';
-          radius = 8; 
+          radius = 6; 
         } 
-        // 2. Строительство (Опираемся на реальные названия из файла)
         else if (
           desc.includes('obra nueva') || 
           desc.includes('ejecucion de obra civil') || 
@@ -139,13 +137,15 @@ async function loadWorks() {
         ) {
           targetGroup = groups.worksNew;
           color = '#e0b040'; 
+          fillOpacity = 0.9; // Строительство делаем плотным и заметным
           typeName = 'Новое строительство';
           radius = 8; 
         }
 
-        const marker = L.circleMarker(coords, {radius: radius, color: color, fillColor: color, fillOpacity: 0.8, weight: 1});
+        const marker = L.circleMarker(coords, {radius: radius, color: color, fillColor: color, fillOpacity: fillOpacity, weight: 1});
         
-        if (typeName !== 'Ремонт / прочее') {
+        // Желтые всегда сверху
+        if (typeName === 'Новое строительство') {
            marker.bringToFront(); 
         }
 
