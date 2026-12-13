@@ -14,6 +14,19 @@
   .popup{font-size:13px;line-height:1.4}
   .history-item{border-bottom:1px solid #444; padding:5px 0;}
   .history-item:last-child{border-bottom:none;}
+  .leaflet-popup-content { max-height: 250px; overflow-y: auto; }
+  
+  /* Стиль для выпадающего списка */
+  .district-select {
+    width: 100%;
+    padding: 8px;
+    margin-top: 8px;
+    background: #222;
+    color: #fff;
+    border: 1px solid #555;
+    border-radius: 5px;
+    font-size: 14px;
+  }
 </style>
 </head>
 <body>
@@ -30,6 +43,13 @@
     <label><input type="checkbox" class="f-work" value="demo" checked> Снос</label>
     <label><input type="checkbox" class="f-work" value="repair" checked> Ремонт</label>
   </div>
+
+  <hr style="border-color:#444; margin: 10px 0;">
+  
+  <b>Выбор района:</b>
+  <select id="districtDropdown" class="district-select">
+    <option value="">-- Выберите район --</option>
+  </select>
 </div>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/papaparse@5.4.1/papaparse.min.js"></script>
@@ -49,6 +69,11 @@ const LAYERS = {
 const map = L.map('map').setView([-34.61,-58.38], 12);
 L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution:'©️ OpenStreetMap'}).addTo(map);
 
+map.createPane('districtsPane');
+map.getPane('districtsPane').style.zIndex = 400;
+map.createPane('pointsPane');
+map.getPane('pointsPane').style.zIndex = 600;
+
 const groups = {
   big: L.layerGroup().addTo(map),
   risk: L.layerGroup().addTo(map),
@@ -58,52 +83,60 @@ const groups = {
   worksRepair: L.layerGroup()
 };
 
+// Глобальный объект для хранения слоев районов по имени
+let districtLayers = {};
+// Глобальный объект для хранения статистики по районам
+let districtStats = {};
+
 function bindPopupSafe(marker, html) {
-  marker.bindPopup(html, {maxHeight: 300});
-  marker.on('click', function() { map.closePopup(); this.openPopup(); });
+  marker.bindPopup(html, {maxHeight: 250, autoPan: false, pane: 'pointsPane'});
+  marker.on('click', function(e) { 
+    L.DomEvent.stopPropagation(e); 
+    map.closePopup(); 
+    this.openPopup(); 
+  });
 }
 
 LAYERS.bigProjects.forEach(p=>{
-  const marker = L.circleMarker([p.lat,p.lng], {radius:10,color:'#e0b040',fillColor:'#e0b040',fillOpacity:.5});
+  const marker = L.circleMarker([p.lat,p.lng], {radius:10,color:'#e0b040',fillColor:'#e0b040',fillOpacity:.5, pane: 'pointsPane'});
   bindPopupSafe(marker, `<div class="popup"><b>${p.name}</b><br>${p.dev}<br>${p.status}</div>`);
   marker.addTo(groups.big);
 });
 
 LAYERS.risk.forEach(r=>{
-  const marker = L.circleMarker([r.lat, r.lng], {radius:14,color:'#c04040',fillColor:'#c04040',fillOpacity:.25});
+  const marker = L.circleMarker([r.lat, r.lng], {radius:14,color:'#c04040',fillColor:'#c04040',fillOpacity:.25, pane: 'pointsPane'});
   bindPopupSafe(marker, `<div class="popup"><b>Коммуна ${r.comuna}</b><br>SAIDI: ${r.saidi} ч</div>`);
   marker.addTo(groups.risk);
 });
 
-// 1. Загрузка районов из GeoJSON
-let worksData = []; 
-
+// 1. Загрузка районов и заполнение списка
 fetch('barrios.geojson')
   .then(response => response.json())
   .then(geojson => {
-    L.geoJSON(geojson, {
-      style: {
-        color: '#3b82f6', 
-        weight: 1.5,
-        fillOpacity: 0.05
-      },
+    const dropdown = document.getElementById('districtDropdown');
+    
+    // Сортируем районы по алфавиту для списка
+    const features = geojson.features.sort((a, b) => {
+      const nameA = a.properties.nombre || '';
+      const nameB = b.properties.nombre || '';
+      return nameA.localeCompare(nameB);
+    });
+
+    const geoLayer = L.geoJSON({type: "FeatureCollection", features: features}, {
+      pane: 'districtsPane',
+      style: { color: '#3b82f6', weight: 1.5, fillOpacity: 0.05 },
       onEachFeature: function(feature, layer) {
         const barrioName = feature.properties.nombre || 'Район';
+        districtLayers[barrioName] = layer;
         
-        layer.on('click', function() {
-          const inBarrio = worksData.filter(w => layer.getBounds().contains(w.coords));
-          const countNew = inBarrio.filter(w => w.type === 'new').length;
-          const countDemo = inBarrio.filter(w => w.type === 'demo').length;
-          const countRepair = inBarrio.filter(w => w.type === 'repair').length;
+        // Добавляем район в выпадающий список
+        const option = document.createElement('option');
+        option.value = barrioName;
+        option.textContent = barrioName;
+        dropdown.appendChild(option);
 
-          layer.bindPopup(`<div class="popup">
-            <b>Район: ${barrioName}</b><br><br>
-            🏗 Новое строительство: <b>${countNew}</b><br>
-            🔴 Снос: <b>${countDemo}</b><br>
-            🔧 Ремонт/прочее: <b>${countRepair}</b><br>
-            <hr style="border-color:#444;margin:5px 0">
-            <span style="font-size:10px;color:#aaa">Кликните по точкам внутри района для деталей</span>
-          </div>`).openPopup();
+        layer.on('click', function() {
+          updateDistrictStatsAndOpen(barrioName, layer);
         });
         
         layer.on('mouseover', function() { this.setStyle({fillOpacity: 0.2}); });
@@ -112,6 +145,37 @@ fetch('barrios.geojson')
     }).addTo(groups.districts);
   })
   .catch(err => console.error("Ошибка загрузки районов:", err));
+
+// Функция для подсчета и открытия района
+function updateDistrictStatsAndOpen(barrioName, layer) {
+  const inBarrio = worksData.filter(w => layer.getBounds().contains(w.coords));
+  const countNew = inBarrio.filter(w => w.type === 'new').length;
+  const countDemo = inBarrio.filter(w => w.type === 'demo').length;
+  const countRepair = inBarrio.filter(w => w.type === 'repair').length;
+
+  layer.bindPopup(`<div class="popup">
+    <b>Район: ${barrioName}</b><br><br>
+    🏗 Новое строительство: <b>${countNew}</b><br>
+    🔴 Снос: <b>${countDemo}</b><br>
+    🔧 Ремонт/прочее: <b>${countRepair}</b><br>
+    <hr style="border-color:#444;margin:5px 0">
+    <span style="font-size:10px;color:#aaa">Кликните по точкам внутри района для деталей</span>
+  </div>`, {autoPan: false}).openPopup();
+}
+
+// Обработчик выбора из списка
+document.getElementById('districtDropdown').addEventListener('change', function(e) {
+  const selectedName = e.target.value;
+  if (!selectedName || !districtLayers[selectedName]) return;
+
+  const layer = districtLayers[selectedName];
+  
+  // Летим к выбранному району
+  map.fitBounds(layer.getBounds(), { padding: [20, 20] });
+  
+  // Открываем паспорт района
+  updateDistrictStatsAndOpen(selectedName, layer);
+});
 
 // 2. Парсер WKT и загрузка строек
 function parseWKT(wkt) {
@@ -125,6 +189,7 @@ function parseWKT(wkt) {
   return null;
 }
 
+let worksData = []; 
 const filenames = ['obras.csv', 'obras_small.csv'];
 
 async function loadWorks() {
@@ -189,7 +254,7 @@ async function loadWorks() {
 
         worksData.push({ coords: data.coords, type: type });
 
-        const marker = L.circleMarker(data.coords, {radius: radius, color: color, fillColor: color, fillOpacity: 0.8, weight: 1});
+        const marker = L.circleMarker(data.coords, {radius: radius, color: color, fillColor: color, fillOpacity: 0.8, weight: 1, pane: 'pointsPane'});
         bindPopupSafe(marker, historyHtml);
         marker.addTo(targetGroup);
       }
